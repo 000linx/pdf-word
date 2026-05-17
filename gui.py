@@ -1,6 +1,8 @@
 import os
 import sys
 import threading
+import math
+import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
@@ -8,12 +10,25 @@ from pathlib import Path
 from converter import BatchConverter, ConversionError
 
 
+try:
+    _DPI_SCALE = tk.Tk()
+    _DPI_SCALE.withdraw()
+    _BASE_DPI = 96.0
+    _DPI = _DPI_SCALE.winfo_fpixels('1i')
+    _DPI_SCALE.destroy()
+    _DPISCALE = _DPI / _BASE_DPI
+except Exception:
+    _DPISCALE = 1.0
+
+
 class PDFWordConverterApp:
     def __init__(self):
         self.root = tk.Tk()
-        self.root.title("PDF ⇄ Word 格式转换工具 v1.0")
-        self.root.geometry("820x640")
-        self.root.minsize(680, 520)
+        self.root.title("PDF  Word  格式转换工具 v2.0")
+        self.root.geometry("920x720")
+        self.root.minsize(720, 560)
+
+        self._dp = _DPISCALE
 
         self._setup_icon()
         self._apply_theme()
@@ -23,6 +38,9 @@ class PDFWordConverterApp:
         self.file_list: list = []
         self.output_dir = tk.StringVar(value=os.path.join(os.path.expanduser("~"), "Documents"))
         self.conversion_type = tk.StringVar(value="pdf2word")
+
+        self._animations = {}
+        self._pulse_phase = 0.0
 
         self._build_ui()
         self._center_window()
@@ -45,42 +63,62 @@ class PDFWordConverterApp:
     def _apply_theme(self):
         style = ttk.Style()
         available = style.theme_names()
-        preferred = ["vista", "winnative", "clam", "alt", "default"]
+        preferred = [
+            "vista", "winnative", "clam", "alt", "default"
+        ]
         for t in preferred:
             if t in available:
                 style.theme_use(t)
                 break
 
         self.colors = {
-            "bg": "#f0f2f5",
-            "card": "#ffffff",
-            "primary": "#2563eb",
-            "primary_hover": "#1d4ed8",
-            "success": "#16a34a",
-            "danger": "#dc2626",
-            "text": "#1e293b",
-            "text_secondary": "#64748b",
-            "border": "#e2e8f0",
-            "log_bg": "#1e293b",
-            "log_text": "#e2e8f0",
+            "bg0":         "#f8fafc",
+            "bg1":         "#ffffff",
+            "bg2":         "#f1f5f9",
+            "surface":     "#ffffff",
+            "brand":       "#6366f1",
+            "brand_hover": "#4f46e5",
+            "brand_soft":  "#eef2ff",
+            "brand_border":"#c7d2fe",
+            "success":     "#10b981",
+            "success_hover":"#059669",
+            "danger":      "#ef4444",
+            "danger_hover":"#dc2626",
+            "warning":     "#f59e0b",
+            "text0":       "#0f172a",
+            "text1":       "#334155",
+            "text2":       "#64748b",
+            "text3":       "#94a3b8",
+            "border":      "#e2e8f0",
+            "border_focus":"#6366f1",
+            "log_bg":      "#0f172a",
+            "log_text":    "#e2e8f0",
+            "log_accent":  "#6366f1",
+            "overlay":     "#0f172a",
+            "white":       "#ffffff",
         }
 
-        self.root.configure(bg=self.colors["bg"])
+        C = self.colors
+        self.root.configure(bg=C["bg0"])
 
-        style.configure("Card.TFrame", background=self.colors["card"], relief="flat")
+        style.configure("Card.TFrame",
+                        background=C["surface"])
+        style.configure("Dark.TFrame",
+                        background=C["log_bg"])
+
         style.configure("Header.TLabel",
-                        background=self.colors["primary"],
-                        foreground="white",
-                        font=("Microsoft YaHei UI", 18, "bold"))
+                        background=C["brand"],
+                        foreground=C["white"],
+                        font=("Microsoft YaHei UI", int(18 * self._dp), "bold"))
         style.configure("SubHeader.TLabel",
-                        background=self.colors["card"],
-                        foreground=self.colors["text"],
-                        font=("Microsoft YaHei UI", 10))
+                        background=C["surface"],
+                        foreground=C["text0"],
+                        font=("Microsoft YaHei UI", int(10 * self._dp)))
         style.configure("Primary.TButton",
-                        font=("Microsoft YaHei UI", 10, "bold"),
+                        font=("Microsoft YaHei UI", int(10 * self._dp), "bold"),
                         padding=(20, 8))
         style.configure("Secondary.TButton",
-                        font=("Microsoft YaHei UI", 9),
+                        font=("Microsoft YaHei UI", int(9 * self._dp)),
                         padding=(12, 6))
 
     def _center_window(self):
@@ -93,241 +131,505 @@ class PDFWordConverterApp:
         y = (sh - h) // 2
         self.root.geometry(f"+{x}+{y}")
 
+    def _dp_scaled(self, *values):
+        return tuple(v * self._dp for v in values)
+
     def _build_ui(self):
+        C = self.colors
+        dp = self._dp
+
+        self.root.configure(bg=C["bg0"])
+
         self._build_header()
-        self._build_main_content()
-        self._build_bottom_panel()
 
-    def _build_header(self):
-        header = tk.Frame(self.root, bg=self.colors["primary"], height=70)
-        header.pack(fill=tk.X)
-        header.pack_propagate(False)
+        main = tk.Frame(
+            self.root, bg=C["bg0"],
+            highlightthickness=0
+        )
+        main.pack(fill=tk.BOTH, expand=True, padx=int(20 * dp), pady=(int(16 * dp), int(8 * dp)))
+        main.grid_columnconfigure(0, weight=1)
+        main.grid_rowconfigure(0, weight=1)
 
-        inner = tk.Frame(header, bg=self.colors["primary"])
-        inner.pack(expand=True)
+        card_outer = tk.Frame(
+            main, bg=C["border"],
+            highlightthickness=0
+        )
+        card_outer.pack(fill=tk.BOTH, expand=True)
 
-        tk.Label(
-            inner, text="PDF ⇄ Word",
-            font=("Microsoft YaHei UI", 20, "bold"),
-            fg="white", bg=self.colors["primary"]
-        ).pack(side=tk.LEFT, padx=(0, 10))
+        card_inner = tk.Frame(
+            card_outer, bg=C["surface"],
+            highlightthickness=0
+        )
+        card_inner.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
 
-        tk.Label(
-            inner, text="双向格式转换工具",
-            font=("Microsoft YaHei UI", 11),
-            fg="#bfdbfe", bg=self.colors["primary"]
-        ).pack(side=tk.LEFT, pady=(6, 0))
-
-    def _build_main_content(self):
-        main = ttk.Frame(self.root, style="Card.TFrame")
-        main.pack(fill=tk.BOTH, expand=True, padx=16, pady=(16, 8))
-
-        top_row = tk.Frame(main, bg=self.colors["card"])
-        top_row.pack(fill=tk.X, padx=16, pady=(16, 8))
+        mode_row = tk.Frame(card_inner, bg=C["surface"])
+        mode_row.pack(fill=tk.X, padx=int(24 * dp), pady=(int(20 * dp), int(12 * dp)))
 
         tk.Label(
-            top_row, text="转换模式:",
-            font=("Microsoft YaHei UI", 10, "bold"),
-            bg=self.colors["card"], fg=self.colors["text"]
-        ).pack(side=tk.LEFT, padx=(0, 12))
+            mode_row, text="转换模式",
+            font=("Microsoft YaHei UI", int(11 * dp), "bold"),
+            bg=C["surface"], fg=C["text0"]
+        ).pack(side=tk.LEFT, padx=(0, int(16 * dp)))
 
-        self._create_radio_btn(top_row, "PDF → Word (.docx)", "pdf2word").pack(side=tk.LEFT, padx=(0, 20))
-        self._create_radio_btn(top_row, "Word → PDF", "word2pdf").pack(side=tk.LEFT)
+        for text, value in [("PDF  Word", "pdf2word"), ("Word  PDF", "word2pdf")]:
+            container = tk.Frame(mode_row, bg=C["surface"])
+            container.pack(side=tk.LEFT, padx=(0, int(12 * dp)))
+            rb = tk.Radiobutton(
+                container, text=text, variable=self.conversion_type, value=value,
+                font=("Microsoft YaHei UI", int(10 * dp)),
+                bg=C["surface"], fg=C["text1"],
+                activebackground=C["surface"],
+                activeforeground=C["brand"],
+                selectcolor=C["surface"],
+                cursor="hand2",
+                indicatoron=False,
+                padx=int(16 * dp), pady=int(8 * dp),
+                relief="flat", bd=0,
+            )
+            rb.pack(side=tk.LEFT)
 
-        tk.Frame(main, bg=self.colors["border"], height=1).pack(fill=tk.X, padx=16)
+            self._bind_radio_hover(rb, container, C)
+            self._bind_radio_select(rb, C)
 
-        list_frame = tk.Frame(main, bg=self.colors["card"])
-        list_frame.pack(fill=tk.BOTH, expand=True, padx=16, pady=8)
+            if value == "pdf2word":
+                rb.select()
 
-        list_header = tk.Frame(list_frame, bg=self.colors["card"])
-        list_header.pack(fill=tk.X, pady=(0, 6))
+        sep1 = tk.Canvas(
+            card_inner, bg=C["border"], height=1,
+            highlightthickness=0
+        )
+        sep1.pack(fill=tk.X, padx=int(24 * dp))
+
+        list_section = tk.Frame(card_inner, bg=C["surface"])
+        list_section.pack(fill=tk.BOTH, expand=True, padx=int(24 * dp), pady=int(12 * dp))
+
+        list_toolbar = tk.Frame(list_section, bg=C["surface"])
+        list_toolbar.pack(fill=tk.X, pady=(0, int(8 * dp)))
 
         tk.Label(
-            list_header, text="文件列表",
-            font=("Microsoft YaHei UI", 10, "bold"),
-            bg=self.colors["card"], fg=self.colors["text"]
+            list_toolbar, text="文件列表",
+            font=("Microsoft YaHei UI", int(11 * dp), "bold"),
+            bg=C["surface"], fg=C["text0"]
         ).pack(side=tk.LEFT)
 
         self.file_count_label = tk.Label(
-            list_header, text="(0 个文件)",
-            font=("Microsoft YaHei UI", 9),
-            bg=self.colors["card"], fg=self.colors["text_secondary"]
+            list_toolbar, text="0 个文件",
+            font=("Microsoft YaHei UI", int(9 * dp)),
+            bg=C["surface"], fg=C["text2"]
         )
-        self.file_count_label.pack(side=tk.LEFT, padx=(6, 0))
+        self.file_count_label.pack(side=tk.LEFT, padx=(int(8 * dp), 0))
 
-        btn_frame = tk.Frame(list_header, bg=self.colors["card"])
-        btn_frame.pack(side=tk.RIGHT)
+        btn_grp = tk.Frame(list_toolbar, bg=C["surface"])
+        btn_grp.pack(side=tk.RIGHT)
 
-        add_btn = tk.Button(
-            btn_frame, text="＋ 添加文件", bg=self.colors["primary"], fg="white",
-            font=("Microsoft YaHei UI", 9), relief="flat", cursor="hand2",
-            padx=14, pady=4, activebackground=self.colors["primary_hover"],
-            activeforeground="white", command=self._add_files
+        self._make_chip_btn(
+            btn_grp, "  + 添加文件", C["brand"], C["brand_hover"],
+            self._add_files
+        ).pack(side=tk.LEFT, padx=(0, int(6 * dp)))
+
+        self._make_chip_btn(
+            btn_grp, "  × 清空", C["text3"], C["danger"],
+            self._clear_files
+        ).pack(side=tk.LEFT)
+
+        list_body = tk.Frame(
+            list_section, bg=C["border"],
+            highlightthickness=0
         )
-        add_btn.pack(side=tk.LEFT, padx=(0, 6))
-
-        clear_btn = tk.Button(
-            btn_frame, text="✕ 清空列表", bg=self.colors["danger"], fg="white",
-            font=("Microsoft YaHei UI", 9), relief="flat", cursor="hand2",
-            padx=14, pady=4, activebackground="#b91c1c",
-            activeforeground="white", command=self._clear_files
-        )
-        clear_btn.pack(side=tk.LEFT)
-
-        list_container = tk.Frame(list_frame, bg=self.colors["border"])
-        list_container.pack(fill=tk.BOTH, expand=True)
+        list_body.pack(fill=tk.BOTH, expand=True)
 
         self.file_listbox = tk.Listbox(
-            list_container,
-            bg="white",
-            fg=self.colors["text"],
-            font=("Consolas", 9),
-            selectbackground=self.colors["primary"],
-            selectforeground="white",
+            list_body,
+            bg=C["white"],
+            fg=C["text0"],
+            font=("Consolas", int(9 * dp)),
+            selectbackground=C["brand_soft"],
+            selectforeground=C["text0"],
             activestyle="none",
             relief="flat",
             highlightthickness=0,
-            bd=1,
+            bd=0,
+            exportselection=False,
         )
         self.file_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-        list_scrollbar = tk.Scrollbar(list_container, orient=tk.VERTICAL)
-        list_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-        self.file_listbox.config(yscrollcommand=list_scrollbar.set)
-        list_scrollbar.config(command=self.file_listbox.yview)
-
         self.file_listbox.bind("<Delete>", lambda e: self._remove_selected())
+        self.file_listbox.bind("<Button-3>", self._on_listbox_right_click)
 
-        drop_hint = tk.Label(
-            list_frame,
-            text="提示：点击「添加文件」选择文件，或按 Ctrl+V 从剪贴板粘贴文件路径（支持 .pdf / .docx / .doc）",
-            font=("Microsoft YaHei UI", 8),
-            bg=self.colors["card"], fg=self.colors["text_secondary"]
+        list_sb = tk.Scrollbar(list_body, orient=tk.VERTICAL, width=int(10 * dp))
+        list_sb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.file_listbox.config(yscrollcommand=list_sb.set)
+        list_sb.config(command=self.file_listbox.yview)
+
+        hint_label = tk.Label(
+            list_section,
+            text="Tip: 点击「添加文件」或按 Ctrl+V 粘贴路径 (支持 .pdf / .docx / .doc)",
+            font=("Microsoft YaHei UI", int(8 * dp)),
+            bg=C["surface"], fg=C["text3"],
+            anchor=tk.W
         )
-        drop_hint.pack(anchor=tk.W, pady=(4, 0))
+        hint_label.pack(anchor=tk.W, pady=(int(6 * dp), 0))
 
-        output_frame = tk.Frame(main, bg=self.colors["card"])
-        output_frame.pack(fill=tk.X, padx=16, pady=(4, 12))
+        sep2 = tk.Canvas(
+            card_inner, bg=C["border"], height=1,
+            highlightthickness=0
+        )
+        sep2.pack(fill=tk.X, padx=int(24 * dp))
+
+        out_section = tk.Frame(card_inner, bg=C["surface"])
+        out_section.pack(fill=tk.X, padx=int(24 * dp), pady=int(14 * dp))
 
         tk.Label(
-            output_frame, text="输出目录:",
-            font=("Microsoft YaHei UI", 10, "bold"),
-            bg=self.colors["card"], fg=self.colors["text"]
-        ).pack(side=tk.LEFT, padx=(0, 8))
+            out_section, text="输出目录",
+            font=("Microsoft YaHei UI", int(11 * dp), "bold"),
+            bg=C["surface"], fg=C["text0"]
+        ).pack(side=tk.LEFT, padx=(0, int(10 * dp)))
+
+        out_entry_frame = tk.Frame(
+            out_section, bg=C["border"],
+            highlightthickness=0
+        )
+        out_entry_frame.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, int(8 * dp)))
 
         output_entry = tk.Entry(
-            output_frame, textvariable=self.output_dir,
-            font=("Consolas", 9), relief="solid", bd=1,
-            bg="white", fg=self.colors["text"]
+            out_entry_frame, textvariable=self.output_dir,
+            font=("Consolas", int(9 * dp)), relief="flat", bd=0,
+            bg=C["white"], fg=C["text0"],
+            insertbackground=C["brand"],
+            insertwidth=2,
         )
-        output_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
+        output_entry.pack(fill=tk.X, expand=True, padx=1, pady=1)
+        output_entry.bind("<FocusIn>",
+                          lambda e: out_entry_frame.configure(bg=C["border_focus"]))
+        output_entry.bind("<FocusOut>",
+                          lambda e: out_entry_frame.configure(bg=C["border"]))
 
-        browse_btn = tk.Button(
-            output_frame, text="浏览...", bg=self.colors["primary"], fg="white",
-            font=("Microsoft YaHei UI", 9), relief="flat", cursor="hand2",
-            padx=14, pady=3, activebackground=self.colors["primary_hover"],
-            activeforeground="white", command=self._browse_output_dir
-        )
-        browse_btn.pack(side=tk.LEFT)
+        self._make_chip_btn(
+            out_section, "浏览...", C["brand"], C["brand_hover"],
+            self._browse_output_dir
+        ).pack(side=tk.LEFT)
+
+        self._build_bottom_panel()
 
     def _build_bottom_panel(self):
-        bottom = tk.Frame(self.root, bg=self.colors["bg"])
-        bottom.pack(fill=tk.X, padx=16, pady=(0, 8))
+        C = self.colors
+        dp = self._dp
 
-        progress_frame = tk.Frame(bottom, bg=self.colors["card"], highlightbackground=self.colors["border"], highlightthickness=1)
-        progress_frame.pack(fill=tk.X, pady=(0, 8))
+        bottom = tk.Frame(self.root, bg=C["bg0"])
+        bottom.pack(fill=tk.BOTH, expand=True, padx=int(20 * dp), pady=(0, int(12 * dp)))
 
-        progress_inner = tk.Frame(progress_frame, bg=self.colors["card"])
-        progress_inner.pack(fill=tk.X, padx=14, pady=(10, 6))
+        progress_card = tk.Frame(
+            bottom, bg=C["surface"],
+            highlightthickness=0
+        )
+        progress_card.pack(fill=tk.X, pady=(0, int(8 * dp)))
+
+        progress_card_inner = tk.Frame(
+            progress_card, bg=C["border"],
+            highlightthickness=0
+        )
+        progress_card_inner.pack(fill=tk.X, padx=0, pady=0)
+
+        progress_inner = tk.Frame(
+            progress_card_inner, bg=C["surface"],
+            highlightthickness=0
+        )
+        progress_inner.pack(fill=tk.X, padx=1, pady=1)
+
+        progress_top = tk.Frame(progress_inner, bg=C["surface"])
+        progress_top.pack(fill=tk.X, padx=int(18 * dp), pady=(int(14 * dp), int(8 * dp)))
 
         self.progress_label = tk.Label(
-            progress_inner, text="就绪 - 请添加文件并开始转换",
-            font=("Microsoft YaHei UI", 9),
-            bg=self.colors["card"], fg=self.colors["text_secondary"],
+            progress_top,
+            text="  就绪 — 添加文件后开始转换",
+            font=("Microsoft YaHei UI", int(10 * dp)),
+            bg=C["surface"], fg=C["text2"],
             anchor=tk.W
         )
         self.progress_label.pack(fill=tk.X)
 
-        self.progress_bar = ttk.Progressbar(
-            progress_inner, mode="determinate", length=400
-        )
-        self.progress_bar.pack(fill=tk.X, pady=(6, 0))
+        bar_frame = tk.Frame(progress_inner, bg=C["surface"])
+        bar_frame.pack(fill=tk.X, padx=int(18 * dp), pady=(0, int(8 * dp)))
 
-        btn_row = tk.Frame(progress_frame, bg=self.colors["card"])
-        btn_row.pack(fill=tk.X, padx=14, pady=(4, 10))
+        self._progress_canvas = tk.Canvas(
+            bar_frame,
+            bg=C["bg2"], height=int(8 * dp),
+            highlightthickness=0
+        )
+        self._progress_canvas.pack(fill=tk.X)
+        self._progress_rect = None
+        self._progress_val = 0
+        self._draw_progress(0)
+
+        btn_row = tk.Frame(progress_inner, bg=C["surface"])
+        btn_row.pack(fill=tk.X, padx=int(18 * dp), pady=(int(4 * dp), int(14 * dp)))
 
         self.convert_btn = tk.Button(
-            btn_row, text="▶ 开始转换", bg=self.colors["success"], fg="white",
-            font=("Microsoft YaHei UI", 11, "bold"), relief="flat", cursor="hand2",
-            padx=28, pady=8, activebackground="#15803d",
-            activeforeground="white", command=self._start_conversion
+            btn_row,
+            text="  开始转换",
+            font=("Microsoft YaHei UI", int(11 * dp), "bold"),
+            bg=C["brand"], fg=C["white"],
+            relief="flat", cursor="hand2", bd=0,
+            padx=int(24 * dp), pady=int(10 * dp),
+            activebackground=C["brand_hover"],
+            activeforeground=C["white"],
+            command=self._start_conversion,
         )
         self.convert_btn.pack(side=tk.LEFT)
+        self._bind_hover(self.convert_btn, C["brand"], C["brand_hover"])
+        self._btn_original_color = C["brand"]
+        self._btn_original_text = "  开始转换"
 
         self.cancel_btn = tk.Button(
-            btn_row, text="■ 取消", bg="#9ca3af", fg="white",
-            font=("Microsoft YaHei UI", 10, "bold"), relief="flat", cursor="hand2",
-            padx=20, pady=8, state=tk.DISABLED,
-            activebackground="#6b7280", activeforeground="white",
-            command=self._cancel_conversion
+            btn_row,
+            text="  取消任务",
+            font=("Microsoft YaHei UI", int(10 * dp), "bold"),
+            bg=C["bg2"], fg=C["text2"],
+            relief="flat", cursor="hand2", bd=0,
+            padx=int(20 * dp), pady=int(10 * dp),
+            state=tk.DISABLED,
+            activebackground=C["danger"],
+            activeforeground=C["white"],
+            command=self._cancel_conversion,
         )
-        self.cancel_btn.pack(side=tk.LEFT, padx=(8, 0))
+        self.cancel_btn.pack(side=tk.LEFT, padx=(int(10 * dp), 0))
+        self._bind_hover(self.cancel_btn, C["bg2"], C["danger"],
+                         normal_fg=C["text2"], hover_fg=C["white"])
 
-        log_frame = tk.Frame(bottom, bg=self.colors["log_bg"], highlightbackground=self.colors["border"], highlightthickness=1)
-        log_frame.pack(fill=tk.BOTH, expand=True)
+        log_card = tk.Frame(
+            bottom, bg=C["log_bg"],
+            highlightthickness=0
+        )
+        log_card.pack(fill=tk.BOTH, expand=True)
 
-        log_header = tk.Frame(log_frame, bg=self.colors["log_bg"])
-        log_header.pack(fill=tk.X, padx=10, pady=(6, 2))
+        log_header = tk.Frame(log_card, bg=C["log_bg"])
+        log_header.pack(fill=tk.X, padx=int(14 * dp), pady=(int(8 * dp), int(4 * dp)))
 
         tk.Label(
-            log_header, text="转换日志",
-            font=("Microsoft YaHei UI", 9, "bold"),
-            bg=self.colors["log_bg"], fg="#94a3b8"
+            log_header, text="▸ 转换日志",
+            font=("Consolas", int(10 * dp), "bold"),
+            bg=C["log_bg"], fg=C["log_accent"]
         ).pack(side=tk.LEFT)
 
-        clear_log_btn = tk.Label(
-            log_header, text="清空",
-            font=("Microsoft YaHei UI", 8),
-            bg=self.colors["log_bg"], fg="#64748b",
+        clear_lbl = tk.Label(
+            log_header, text="clear",
+            font=("Consolas", int(8 * dp)),
+            bg=C["log_bg"], fg=C["text3"],
             cursor="hand2"
         )
-        clear_log_btn.pack(side=tk.RIGHT)
-        clear_log_btn.bind("<Button-1>", lambda e: self._clear_log())
+        clear_lbl.pack(side=tk.RIGHT)
+        clear_lbl.bind("<Button-1>", lambda e: self._clear_log())
+        self._bind_hover(clear_lbl, C["log_bg"], C["log_bg"],
+                        normal_fg=C["text3"], hover_fg=C["danger"])
 
-        log_text_frame = tk.Frame(log_frame, bg=self.colors["log_bg"])
-        log_text_frame.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0, 8))
+        log_body = tk.Frame(log_card, bg=C["log_bg"])
+        log_body.pack(fill=tk.BOTH, expand=True, padx=int(10 * dp), pady=(0, int(10 * dp)))
 
         self.log_text = tk.Text(
-            log_text_frame,
-            bg=self.colors["log_bg"],
-            fg=self.colors["log_text"],
-            font=("Consolas", 8),
+            log_body,
+            bg=C["log_bg"],
+            fg=C["log_text"],
+            font=("Consolas", int(9 * dp)),
             wrap=tk.WORD,
             relief="flat",
             highlightthickness=0,
             state=tk.DISABLED,
             height=6,
+            insertbackground=C["log_accent"],
+            padx=int(6 * dp), pady=int(4 * dp),
         )
         self.log_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        log_scrollbar = tk.Scrollbar(log_text_frame, orient=tk.VERTICAL)
-        log_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-        self.log_text.config(yscrollcommand=log_scrollbar.set)
-        log_scrollbar.config(command=self.log_text.yview)
+        log_sb = tk.Scrollbar(log_body, orient=tk.VERTICAL, width=int(10 * dp))
+        log_sb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.log_text.config(yscrollcommand=log_sb.set)
+        log_sb.config(command=self.log_text.yview)
 
-    def _create_radio_btn(self, parent, text, value):
-        f = tk.Frame(parent, bg=self.colors["card"])
-        rb = tk.Radiobutton(
-            f, text=text, variable=self.conversion_type, value=value,
-            font=("Microsoft YaHei UI", 10),
-            bg=self.colors["card"], fg=self.colors["text"],
-            activebackground=self.colors["card"],
-            activeforeground=self.colors["primary"],
-            selectcolor=self.colors["card"],
-            cursor="hand2"
+    def _build_header(self):
+        C = self.colors
+        dp = self._dp
+
+        header = tk.Frame(self.root, bg=C["brand"], height=int(72 * dp))
+        header.pack(fill=tk.X)
+        header.pack_propagate(False)
+
+        inner = tk.Frame(header, bg=C["brand"])
+        inner.pack(expand=True)
+
+        tk.Label(
+            inner,
+            text="PDF ",
+            font=("Microsoft YaHei UI", int(18 * dp), "bold"),
+            fg=C["white"], bg=C["brand"]
+        ).pack(side=tk.LEFT)
+
+        icon_frame = tk.Frame(inner, bg=C["white"], width=int(28 * dp), height=int(28 * dp))
+        icon_frame.pack_propagate(False)
+        icon_frame.pack(side=tk.LEFT, padx=int(4 * dp))
+        tk.Label(
+            icon_frame,
+            text="⟷",
+            font=("Microsoft YaHei UI", int(14 * dp), "bold"),
+            fg=C["brand"], bg=C["white"]
+        ).pack(expand=True)
+
+        tk.Label(
+            inner,
+            text=" Word",
+            font=("Microsoft YaHei UI", int(18 * dp), "bold"),
+            fg=C["white"], bg=C["brand"]
+        ).pack(side=tk.LEFT)
+
+        tk.Label(
+            inner,
+            text="  智能格式转换工具",
+            font=("Microsoft YaHei UI", int(10 * dp)),
+            fg="#c7d2fe", bg=C["brand"]
+        ).pack(side=tk.LEFT, pady=(int(10 * dp), 0))
+
+    def _make_chip_btn(self, parent, text, bg_color, hover_color, command):
+        C = self.colors
+        dp = self._dp
+
+        outer = tk.Frame(
+            parent, bg=bg_color,
+            highlightthickness=0
         )
-        rb.pack(side=tk.LEFT)
-        return f
+
+        inner = tk.Frame(outer, bg=bg_color)
+        inner.pack(padx=1, pady=1)
+
+        btn = tk.Button(
+            inner, text=text,
+            font=("Microsoft YaHei UI", int(9 * dp)),
+            bg=bg_color, fg=C["white"],
+            relief="flat", cursor="hand2", bd=0,
+            padx=int(12 * dp), pady=int(5 * dp),
+            activebackground=hover_color,
+            activeforeground=C["white"],
+            command=command,
+        )
+        btn.pack()
+
+        self._bind_hover(btn, bg_color, hover_color)
+        self._bind_hover_outer(outer, bg_color, hover_color)
+
+        return outer
+
+    def _bind_hover(self, widget, normal_bg, hover_bg,
+                    normal_fg=None, hover_fg=None):
+        C = self.colors
+        orig_bg = normal_bg
+        orig_fg = normal_fg or C["white"]
+
+        def on_enter(e):
+            widget.configure(bg=hover_bg)
+            if hover_fg:
+                widget.configure(fg=hover_fg)
+
+        def on_leave(e):
+            if widget.cget("state") != "disabled":
+                widget.configure(bg=orig_bg)
+                widget.configure(fg=orig_fg)
+
+        widget.bind("<Enter>", on_enter, add="+")
+        widget.bind("<Leave>", on_leave, add="+")
+
+    def _bind_hover_outer(self, outer, normal_bg, hover_bg):
+        def on_enter(e):
+            outer.configure(bg=hover_bg)
+
+        def on_leave(e):
+            outer.configure(bg=normal_bg)
+
+        outer.bind("<Enter>", on_enter, add="+")
+        outer.bind("<Leave>", on_leave, add="+")
+
+    def _bind_radio_hover(self, rb, container, C):
+        normal_bg = C["bg2"]
+
+        def on_enter(e):
+            if self.conversion_type.get() != rb.cget("value"):
+                rb.configure(bg=normal_bg)
+
+        def on_leave(e):
+            if self.conversion_type.get() != rb.cget("value"):
+                rb.configure(bg=C["surface"])
+
+        rb.bind("<Enter>", on_enter, add="+")
+        rb.bind("<Leave>", on_leave, add="+")
+
+    def _bind_radio_select(self, rb, C):
+        def on_select():
+            for child in rb.master.winfo_children():
+                if isinstance(child, tk.Radiobutton):
+                    if self.conversion_type.get() == child.cget("value"):
+                        child.configure(bg=C["brand_soft"], fg=C["brand"])
+                    else:
+                        child.configure(bg=C["surface"], fg=C["text1"])
+            rb.master.configure(bg=C["surface"])
+
+        self.conversion_type.trace_add("write", lambda *a: on_select())
+
+    def _draw_progress(self, percent):
+        C = self.colors
+        dp = self._dp
+        canvas = self._progress_canvas
+        canvas.delete("progress")
+        w = canvas.winfo_width()
+        if w < 10:
+            w = 600
+
+        h = int(8 * dp)
+
+        canvas.create_rectangle(
+            0, 0, w, h,
+            fill=C["bg2"], outline="", tags="track"
+        )
+
+        fill_w = max(0, w * percent / 100.0)
+        if fill_w > 0:
+            canvas.create_rectangle(
+                0, 0, fill_w, h,
+                fill=C["brand"], outline="", tags="progress"
+            )
+
+        self._progress_val = percent
+
+    def _animate_progress(self, target):
+        current = self._progress_val
+        if abs(current - target) < 0.5:
+            self._draw_progress(target)
+            return
+
+        next_val = current + (target - current) * 0.3
+        self._draw_progress(next_val)
+        self.root.after(16, lambda: self._animate_progress(target))
+
+    def _update_progress_smooth(self, percent):
+        self._animate_progress(percent)
+
+    def _listbox_single_click(self, event):
+        pass
+
+    def _on_listbox_right_click(self, event):
+        try:
+            idx = self.file_listbox.nearest(event.y)
+            if 0 <= idx < len(self.file_list):
+                self.file_listbox.selection_clear(0, tk.END)
+                self.file_listbox.selection_set(idx)
+                menu = tk.Menu(self.root, tearoff=0,
+                              bg=self.colors["surface"],
+                              fg=self.colors["text0"],
+                              activebackground=self.colors["brand_soft"],
+                              activeforeground=self.colors["text0"],
+                              font=("Microsoft YaHei UI", int(9 * self._dp)))
+                menu.add_command(label="  移除选中文件    Del",
+                                command=self._remove_selected)
+                menu.add_command(label="  清空全部文件",
+                                command=self._clear_files)
+                menu.post(event.x_root, event.y_root)
+        except Exception:
+            pass
 
     def _add_files(self):
         if self.conversion_type.get() == "pdf2word":
@@ -345,10 +647,14 @@ class PDFWordConverterApp:
             for f in files:
                 if f not in self.file_list:
                     self.file_list.append(f)
-                    self.file_listbox.insert(tk.END, f"  {os.path.basename(f)}  —  {f}")
+                    icon = "  " if f.lower().endswith(".pdf") else "  "
+                    self.file_listbox.insert(
+                        tk.END,
+                        f"{icon}{os.path.basename(f)}\n     {f}"
+                    )
                     added += 1
             self._update_file_count()
-            self._log(f"已添加 {added} 个文件")
+            self._log(f"  已添加 {added} 个文件")
 
     def _paste_files(self):
         try:
@@ -363,12 +669,16 @@ class PDFWordConverterApp:
                 for f in paths:
                     if f not in self.file_list:
                         self.file_list.append(f)
-                        self.file_listbox.insert(tk.END, f"  {os.path.basename(f)}  —  {f}")
+                        icon = "  " if f.lower().endswith(".pdf") else "  "
+                        self.file_listbox.insert(
+                            tk.END,
+                            f"{icon}{os.path.basename(f)}\n     {f}"
+                        )
                         added += 1
                 self._update_file_count()
-                self._log(f"已粘贴添加 {added} 个文件")
+                self._log(f"  已粘贴添加 {added} 个文件")
         except Exception:
-            self._log("无法从剪贴板读取文件路径")
+            self._log("  ⚠ 无法从剪贴板读取文件路径")
 
     def _remove_selected(self):
         selected = self.file_listbox.curselection()
@@ -383,11 +693,14 @@ class PDFWordConverterApp:
         self.file_list.clear()
         self.file_listbox.delete(0, tk.END)
         self._update_file_count()
-        self._log("已清空文件列表")
+        self._log("  已清空文件列表")
 
     def _update_file_count(self):
         count = len(self.file_list)
-        self.file_count_label.config(text=f"({count} 个文件)")
+        self.file_count_label.config(
+            text=f"  ·  {count} 个文件"
+            if count > 0 else "0 个文件"
+        )
 
     def _browse_output_dir(self):
         directory = filedialog.askdirectory(
@@ -396,7 +709,7 @@ class PDFWordConverterApp:
         )
         if directory:
             self.output_dir.set(directory)
-            self._log(f"输出目录: {directory}")
+            self._log(f"  输出目录: {directory}")
 
     def _start_conversion(self):
         if not self.file_list:
@@ -411,18 +724,21 @@ class PDFWordConverterApp:
                 messagebox.showerror("错误", f"无法创建输出目录:\n{e}")
                 return
         if not os.access(output_dir, os.W_OK):
-            messagebox.showerror("错误", f"输出目录不可写:\n{output_dir}\n请选择一个有写入权限的目录。")
+            messagebox.showerror(
+                "错误",
+                f"输出目录不可写:\n{output_dir}\n请选择一个有写入权限的目录。"
+            )
             return
 
         self._set_ui_state(converting=True)
-        self.progress_bar["value"] = 0
+        self._draw_progress(0)
         self._clear_log()
 
         conv_type = self.conversion_type.get()
-        type_name = "PDF → Word" if conv_type == "pdf2word" else "Word → PDF"
-        self._log(f"开始批量转换 ({type_name})，共 {len(self.file_list)} 个文件")
-        self._log(f"输出目录: {output_dir}")
-        self._log("-" * 60)
+        type_name = "PDF  Word" if conv_type == "pdf2word" else "Word  PDF"
+        self._log(f"▸ 开始批量转换 ({type_name})，共 {len(self.file_list)} 个文件")
+        self._log(f"  输出目录: {output_dir}")
+        self._log("─" * 50)
 
         self.batch_converter = BatchConverter(progress_callback=self._on_progress)
 
@@ -440,17 +756,21 @@ class PDFWordConverterApp:
             successes, failures = self.batch_converter.convert_batch(
                 file_list, output_dir, conv_type
             )
-            self.root.after(0, lambda: self._on_conversion_done(successes, failures))
+            self.root.after(
+                0, lambda: self._on_conversion_done(successes, failures)
+            )
         except Exception as e:
             self.root.after(0, lambda: self._on_conversion_error(str(e)))
 
     def _on_progress(self, percent, message):
-        self.root.after(0, lambda: self._update_progress(percent, message))
+        self.root.after(0, lambda: self._update_progress_ui(percent, message))
 
-    def _update_progress(self, percent, message):
-        self.progress_bar["value"] = percent
-        self.progress_label.config(text=message)
-        self._log(f"  [{percent:3d}%] {message}")
+    def _update_progress_ui(self, percent, message):
+        self._update_progress_smooth(percent)
+        self.progress_label.config(text=f"  {message}")
+
+        short_msg = message[:60] + ("..." if len(message) > 60 else "")
+        self._log(f"  [{int(percent):3d}%] {short_msg}")
 
     def _poll_thread(self):
         if self.conversion_thread and self.conversion_thread.is_alive():
@@ -460,47 +780,55 @@ class PDFWordConverterApp:
         self._set_ui_state(converting=False)
         self.conversion_thread = None
 
-        self._log("-" * 60)
-        self._log(f"✓ 转换完成: 成功 {len(successes)} 个, 失败 {len(failures)} 个")
+        self._log("─" * 50)
+        self._log(f"✓ 转换完成:  成功 {len(successes)}  ·  失败 {len(failures)}")
 
         if failures:
-            self._log("失败详情:")
-            for filepath, error in failures:
-                self._log(f"  ✗ {os.path.basename(filepath)}: {error[:120]}")
+            for filepath, error in failures[:5]:
+                self._log(f"  ✗ {os.path.basename(filepath)}: {error[:100]}")
 
         if self.batch_converter:
             metrics = self.batch_converter.get_metrics()
             if metrics and "details" in metrics:
-                self._log("-" * 60)
-                self._log("资源使用统计:")
+                self._log("─" * 50)
+                self._log("  资源统计:")
                 for d in metrics["details"]:
                     self._log(
-                        f"  {d.get('file', '?')}: "
-                        f"耗时{d.get('duration_sec', 0):.1f}s, "
-                        f"峰值内存{d.get('peak_memory_mb', 0):.0f}MB, "
-                        f"平均CPU{d.get('avg_cpu_percent', 0):.1f}%"
+                        f"    {d.get('file', '?')}: "
+                        f"耗时 {d.get('duration_sec', 0):.1f}s  "
+                        f"内存峰值 {d.get('peak_memory_mb', 0):.0f}MB  "
+                        f"CPU {d.get('avg_cpu_percent', 0):.1f}%"
                     )
                 self._log(
-                    f"  汇总: 总任务{metrics.get('total_conversions', 0)}, "
-                    f"平均耗时{metrics.get('avg_duration_sec', 0):.1f}s, "
-                    f"最大内存{metrics.get('max_peak_memory_mb', 0):.0f}MB"
+                    f"  汇总: {metrics.get('total_conversions', 0)}个任务  "
+                    f"平均耗时 {metrics.get('avg_duration_sec', 0):.1f}s  "
+                    f"最大内存 {metrics.get('max_peak_memory_mb', 0):.0f}MB"
                 )
 
             stats = self.batch_converter.get_stats()
-            if stats and stats.get("disk_io", {}).get("cache", {}).get("cache_entries", 0) > 0:
-                cache_stats = stats["disk_io"]["cache"]
-                self._log(f"  缓存: {cache_stats.get('hit_count', 0)}次命中 / "
-                          f"命中率{cache_stats.get('hit_rate', 'N/A')}")
+            cache_stats = stats.get("disk_io", {}).get("cache", {}) if stats else {}
+            if cache_stats.get("cache_entries", 0) > 0:
+                self._log(
+                    f"  缓存: {cache_stats.get('hit_count', 0)}次命中  "
+                    f"命中率 {cache_stats.get('hit_rate', 'N/A')}"
+                )
 
-            if self.batch_converter:
-                self.batch_converter.cleanup()
+            self.batch_converter.cleanup()
+            self.batch_converter = None
 
         conv_type = self.conversion_type.get()
-        type_name = "PDF → Word" if conv_type == "pdf2word" else "Word → PDF"
+        type_name = "PDF  Word" if conv_type == "pdf2word" else "Word  PDF"
 
-        result_msg = f"{type_name} 转换完成\n\n成功: {len(successes)} 个\n失败: {len(failures)} 个"
+        result_msg = (
+            f"{type_name} 转换完成\n\n"
+            f"成功 {len(successes)} 个\n"
+            f"失败 {len(failures)} 个"
+        )
         if failures:
-            result_msg += f"\n\n首个失败:\n{os.path.basename(failures[0][0])}: {failures[0][1][:200]}"
+            result_msg += (
+                f"\n\n首个失败:\n"
+                f"{os.path.basename(failures[0][0])}: {failures[0][1][:200]}"
+            )
 
         if failures and not successes:
             messagebox.showerror("转换失败", result_msg)
@@ -516,25 +844,45 @@ class PDFWordConverterApp:
     def _cancel_conversion(self):
         if self.batch_converter:
             self.batch_converter.cancel()
-            self._log("正在取消转换...")
+            self._log("  ⏹ 正在取消转换...")
             self.cancel_btn.config(state=tk.DISABLED)
 
     def _set_ui_state(self, converting):
+        C = self.colors
+
         if converting:
-            self.convert_btn.config(state=tk.DISABLED, bg="#9ca3af", text="⏳ 转换中...")
-            self.cancel_btn.config(state=tk.NORMAL, bg=self.colors["danger"])
-            self.progress_label.config(text="准备中...")
+            self.convert_btn.config(
+                state=tk.DISABLED, bg=C["text3"], text="  ⏳ 转换中..."
+            )
+            self._btn_original_color = C["brand"]
+            self.cancel_btn.config(
+                state=tk.NORMAL, bg=C["danger"], fg=C["white"]
+            )
+            self._bind_hover(self.cancel_btn, C["danger"], C["danger_hover"])
+            self.progress_label.config(text="  准备中...")
+            self._draw_progress(0)
         else:
-            self.convert_btn.config(state=tk.NORMAL, bg=self.colors["success"], text="▶ 开始转换")
-            self.cancel_btn.config(state=tk.DISABLED, bg="#9ca3af")
-            if self.progress_bar["value"] >= 100:
-                self.progress_label.config(text="转换完成")
+            self.convert_btn.config(
+                state=tk.NORMAL, bg=C["brand"], text="  开始转换"
+            )
+            self._bind_hover(self.convert_btn, C["brand"], C["brand_hover"])
+            self.cancel_btn.config(
+                state=tk.DISABLED, bg=C["bg2"], fg=C["text2"]
+            )
+            self._bind_hover(self.cancel_btn, C["bg2"], C["danger"],
+                            normal_fg=C["text2"], hover_fg=C["white"])
+            if self._progress_val >= 99:
+                self.progress_label.config(text="  ✓ 转换完成")
             else:
-                self.progress_label.config(text="就绪 - 请添加文件并开始转换")
+                self.progress_label.config(
+                    text="  就绪 — 添加文件后开始转换"
+                )
+            self._draw_progress(100 if self._progress_val >= 99 else 0)
 
     def _log(self, message):
         self.log_text.config(state=tk.NORMAL)
-        self.log_text.insert(tk.END, message + "\n")
+        timestamp = ""
+        self.log_text.insert(tk.END, f"{timestamp}{message}\n")
         self.log_text.see(tk.END)
         self.log_text.config(state=tk.DISABLED)
 
@@ -545,7 +893,9 @@ class PDFWordConverterApp:
 
     def _on_close(self):
         if self.conversion_thread and self.conversion_thread.is_alive():
-            if messagebox.askyesno("确认", "转换正在进行中，确定要退出吗？"):
+            if messagebox.askyesno(
+                "确认", "转换正在进行中，确定要退出吗？"
+            ):
                 if self.batch_converter:
                     self.batch_converter.cancel()
                 self.root.destroy()
