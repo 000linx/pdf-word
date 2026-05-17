@@ -3,7 +3,6 @@ import time
 import threading
 import logging
 import gc
-import tracemalloc
 from dataclasses import dataclass, field
 from typing import Optional, Dict, List
 
