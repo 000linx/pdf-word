@@ -134,8 +134,19 @@ class PDFToWordConverter:
 
             return output_path
 
-        except ImportError:
-            raise ConversionError("缺少 pdf2docx 库，请运行: pip install pdf2docx")
+        except ImportError as ie:
+            missing = []
+            for dep in ["pdf2docx", "fitz", "pymupdf", "lxml", "PyPDF2"]:
+                try:
+                    __import__(dep)
+                except ImportError:
+                    missing.append(dep)
+            detail = "、".join(missing) if missing else str(ie)
+            raise ConversionError(
+                f"PDF转Word引擎不完整，缺少核心依赖: {detail}\n"
+                f"请确保已安装: pip install pdf2docx pymupdf lxml PyPDF2\n"
+                f"原始错误: {ie}"
+            )
         except Exception as e:
             logger.error(f"PDF转Word失败: {traceback.format_exc()}")
             self._cleanup_resources()

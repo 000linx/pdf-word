@@ -63,9 +63,7 @@ def run_pyinstaller():
         "pytest", "coverage", "hypothesis",
         "sphinx", "docutils", "conda", "anaconda",
         "numpy", "numpy.core", "numpy.lib", "numpy.linalg",
-        "lxml", "lxml.etree", "lxml.objectify",
         "distutils", "setuptools", "pkg_resources",
-        "multiprocessing", "concurrent.futures.process",
         "ctypes", "ctypes.test",
         "bdb", "curses", "ensurepip", "idlelib",
         "turtle", "turtledemo", "venv",
@@ -101,7 +99,10 @@ def run_pyinstaller():
     ])
 
     hidden_imports = [
+        "fitz",
+        "pymupdf",
         "docx2pdf",
+        "lxml", "lxml.etree",
         "pythoncom", "win32com", "win32com.client",
         "PyPDF2",
         "reportlab", "reportlab.lib.pagesizes",
@@ -117,6 +118,7 @@ def run_pyinstaller():
         cmd.extend(["--hidden-import", mod])
 
     cmd.extend(["--collect-submodules", "pdf2docx"])
+    cmd.extend(["--collect-binaries", "pymupdf"])
 
     all_excludes = builtin_modules + heavy_excludes
     for mod in all_excludes:
