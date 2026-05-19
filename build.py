@@ -101,10 +101,9 @@ def run_pyinstaller():
     ])
 
     hidden_imports = [
-        "pdf2docx", "pdf2docx.converter",
         "docx2pdf",
         "pythoncom", "win32com", "win32com.client",
-        "PyPDF2", "PyPDF2.generic", "PyPDF2.reader", "PyPDF2.writer",
+        "PyPDF2",
         "reportlab", "reportlab.lib.pagesizes",
         "reportlab.lib.styles", "reportlab.platypus",
         "reportlab.lib.units", "reportlab.lib.enums",
@@ -116,6 +115,8 @@ def run_pyinstaller():
     ]
     for mod in hidden_imports:
         cmd.extend(["--hidden-import", mod])
+
+    cmd.extend(["--collect-submodules", "pdf2docx"])
 
     all_excludes = builtin_modules + heavy_excludes
     for mod in all_excludes:
